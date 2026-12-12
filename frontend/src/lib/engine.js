@@ -305,6 +305,36 @@ export function greedyIndex(lookup, wk, wq, bk, h) {
   return { move: moves[choice], value: best, moves, idx };
 }
 
+/**
+ * Greedy move for showing / playing a saved agent (Play, Explore).
+ * The table is indexed by the remaining budget h, so a board met with h = 40 is
+ * almost never seen in training (episodes start at a uniform h and h only goes
+ * down). Taking the plain greedy move there picks among unvisited entries
+ * (all q0, which beats every visited — negative — value) and falls on the first
+ * legal move, i.e. a king move. Instead we use only moves the agent actually
+ * tried, from the nearest budget layer (h, h-1, h+1, h-2, …) where this board
+ * has any visited move. Returns null in `layerH` if the board was never seen.
+ */
+export function agentPolicy(snap, wk, wq, bk, h) {
+  const moves = whiteMoves(wk, wq, bk);
+  const idx = moveIndices(wk, wq, bk, moves);
+  const NS = sharedIndex().NS;
+  for (let d = 0; d < H; d++) {
+    for (const hh of d === 0 ? [h] : [h - d, h + d]) {
+      if (hh < 1 || hh > H) continue;
+      const layer = (hh - 1) * NS;
+      let best = -Infinity, choice = -1;
+      for (let i = 0; i < idx.length; i++) {
+        if (!snap.visits(layer + idx[i])) continue;
+        const v = snap.value(layer + idx[i]);
+        if (v > best) { best = v; choice = i; }
+      }
+      if (choice >= 0) return { move: moves[choice], value: best, layerH: hh, moves, idx };
+    }
+  }
+  return { move: moves[0], value: snap.value((h - 1) * NS + idx[0]), layerH: null, moves, idx };
+}
+
 /** Test the frozen greedy policy on fixed starts at h = 40 (sampled, ~±0.01 on the return). */
 export function sampledTest(lookup, starts, seed = 12345) {
   const rand = rng(seed);

@@ -27,6 +27,7 @@ function summarise(rows, source) {
   const parts = [];
   const nBest = count("best");
   if (source === "mc") {
+    if (best.grade === "unknown") return "The agent never met this board during training (at any number of moves left), so it has no learned values here.";
     parts.push(`The agent would play ${moveLabel(best.piece, best.dest_name)} (learned value ${best.q.toFixed(2)}).`);
     const unknown = count("unknown");
     if (unknown) parts.push(`${unknown} of ${rows.length} moves were never tried during training, so the agent knows nothing about them.`);
@@ -60,6 +61,7 @@ export default function ExploreMode() {
   const [dpRows, setDpRows] = useState([]);
   const [mcRows, setMcRows] = useState([]);
   const [canonical, setCanonical] = useState(null);
+  const [learnedH, setLearnedH] = useState(null); // budget layer the learned values come from
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -89,6 +91,7 @@ export default function ExploreMode() {
         const res = await agentQValues(jobId, wk, wq, bk, h || 40);
         setMcRows(res.qvalues);
         setCanonical(res.canonical);
+        setLearnedH(res.learned_h ?? null);
       } else setMcRows([]);
     } catch (e) {
       setError(e.message);
@@ -312,6 +315,12 @@ export default function ExploreMode() {
               <Callout tone={mcChoiceRow.grade === "best" ? "success" : "warn"}>
                 The trained agent would play <strong>{moveLabel(mcChoice.piece, mcChoice.dest_name)}</strong>:
                 {mcChoiceRow.grade === "best" ? " an optimal move ✓" : ` ${valueMeaning(mcChoiceRow.q)}, while the best is ${valueTag(rows[0].q)}.`}
+              </Callout>
+            )}
+            {needMc && mcRows.length > 0 && learnedH !== null && learnedH !== (h || 40) && (
+              <Callout tone="info">
+                The agent never tried a move from this board with {h || 40} moves left, so its learned values are shown from
+                the nearest budget it did see: <strong>h = {learnedH}</strong>. This is also what it plays in Play mode.
               </Callout>
             )}
             {canonical && source !== "dp" && (

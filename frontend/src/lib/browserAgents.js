@@ -3,7 +3,7 @@
 // Q-table snapshots and usable by Play / Explore / Results without any server.
 import { useEffect, useState } from "react";
 import { idb } from "./idb.js";
-import { canonicalSquares, greedyIndex, randomStart, rng, sampledTest, sharedIndex, sparseLookup } from "./engine.js";
+import { agentPolicy, canonicalSquares, randomStart, rng, sampledTest, sharedIndex, sparseLookup } from "./engine.js";
 import { sqName } from "./chess.js";
 
 const V_STAR = 0.927126;
@@ -137,25 +137,34 @@ export async function loadAgent(id) {
   return agent;
 }
 
-/** The agent's greedy move at remaining budget h, in the same shape as the server's /agent_move. */
+/**
+ * The agent's move at remaining budget h, in the same shape as the server's /agent_move.
+ * Uses only moves tried in training, from the nearest budget layer that knows this board
+ * (see engine.agentPolicy) — so an under-explored h = 40 doesn't turn into king shuffling.
+ */
 export async function browserAgentMove(id, wk, wq, bk, h) {
   const { lookup } = await loadAgent(id);
-  const { move, value } = greedyIndex(lookup.value, wk, wq, bk, Math.max(1, Math.min(40, h)));
-  return { piece: move[0] === 0 ? "K" : "Q", dest: move[1], dest_name: sqName(move[1]), value, source: "mc" };
+  const { move, value, layerH } = agentPolicy(lookup, wk, wq, bk, Math.max(1, Math.min(40, h)));
+  return { piece: move[0] === 0 ? "K" : "Q", dest: move[1], dest_name: sqName(move[1]), value, source: "mc", learned_h: layerH };
 }
 
-/** Learned value and visit count of every legal move at budget h (same shape as /train/qtable). */
+/**
+ * Learned value and visit count of every legal move (same shape as /train/qtable), read
+ * from budget h or, if the agent never saw this board at h, from the nearest h it did see
+ * (`learned_h`). Tried moves come first, best first; never-tried moves last.
+ */
 export async function browserQValues(id, wk, wq, bk, h) {
   const { lookup } = await loadAgent(id);
-  const layer = (Math.max(1, Math.min(40, h)) - 1) * sharedIndex().NS;
-  const { moves, idx } = greedyIndex(lookup.value, wk, wq, bk, h);
+  const hh = Math.max(1, Math.min(40, h));
+  const { moves, idx, layerH } = agentPolicy(lookup, wk, wq, bk, hh);
+  const layer = ((layerH ?? hh) - 1) * sharedIndex().NS;
   const rows = moves.map(([p, d], i) => ({
     piece: p === 0 ? "K" : "Q", dest: d, dest_name: sqName(d),
     q: lookup.value(layer + idx[i]), visits: lookup.visits(layer + idx[i]),
   }));
-  rows.sort((a, b) => b.q - a.q);
+  rows.sort((a, b) => (b.visits > 0) - (a.visits > 0) || b.q - a.q);
   const c = canonicalSquares(wk, wq, bk);
-  return { qvalues: rows, canonical: { wk: sqName(c.wk), wq: sqName(c.wq), bk: sqName(c.bk), symmetry: c.symmetry } };
+  return { qvalues: rows, learned_h: layerH, canonical: { wk: sqName(c.wk), wq: sqName(c.wq), bk: sqName(c.bk), symmetry: c.symmetry } };
 }
 
 /** Sampled test (5,000 games from h = 40) of a saved agent, run in the page. */
